@@ -30,7 +30,11 @@ function app({mode = 'heavy', logs = [], drafts = {}} = {}) {
     run: code => vm.runInContext(code, ctx),
     state: () => JSON.parse(vm.runInContext('JSON.stringify(state)', ctx)),
     saved: () => JSON.parse(storage.get('myWorkout_v1')),
-    inputs(id, weight, reps) {
+    inputs(id, weight, reps, vestKg = 0) {
+      if (id === 'squat') {
+        elements.set('vest_squat', {value: String(vestKg)});
+        elements.set('squatTotal', {textContent: ''});
+      }
       elements.set('w_' + id, {value: String(weight)});
       elements.set('r_' + id, {value: String(reps)});
     },
@@ -112,3 +116,34 @@ for (const count of [0, 1, 3, 5]) {
     assert.equal((a.history('press').match(/class="hist"/g) || []).length, count);
   });
 }
+
+test('squat: both dumbbells plus one vest, preserving old records', () => {
+  const a = app();
+  assert.equal(a.run('totalKg(90, 1).toFixed(1)'), '82.6');
+  assert.match(a.run("setLabel('squat', {weight:90,reps:5})"), /81.6 kg/);
+  for (const [mode,reps,vestKg,nextVest] of [
+    ['heavy',4,0,0], ['heavy',5,0,1], ['heavy',6,19,20],
+    ['light',14,2,2], ['light',15,2,3], ['light',15,20,20]
+  ]) {
+    const log = {exerciseId:'squat',mode,weight:90,reps,vestKg,time:1};
+    a.run('state.mode='+JSON.stringify(mode)+'; state.logs=['+JSON.stringify(log)+']');
+    assert.equal(a.run("suggestPlan({id:'squat'}).vestKg"), nextVest);
+    assert.equal(a.run("suggestPlan({id:'squat'}).weight"), 90);
+  }
+});
+
+test('squat records and restores vest separately, rejecting invalid vest inputs', () => {
+  const a = app();
+  for (const vest of [-1, 21, '', 0.5]) {
+    a.inputs('squat', 90, 5, vest);
+    a.run("record('squat')");
+    assert.equal(a.state().logs.length, 0);
+  }
+  a.inputs('squat', 90, 5, 1);
+  a.run("record('squat')");
+  const saved = a.saved();
+  assert.deepEqual(saved.drafts.squat_heavy, {weight:90, reps:5, vestKg:1});
+  assert.match(app(saved).history('squat'), /82.6 kg/);
+  a.run("setMode('light')");
+  assert.equal(a.run("suggestPlan({id:'squat'})"), null);
+});
